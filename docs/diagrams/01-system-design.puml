@@ -1,0 +1,56 @@
+@startuml 01-system-design
+!include _style.iuml
+title LendLoop: system design
+
+actor "Visitor\n(signed out)" as visitor
+actor "Member / Admin\n(signed in)" as member
+
+rectangle "Browser" {
+  component "Next.js pages\n(React, UI only)" as ui
+}
+
+cloud "Clerk" {
+  component "Sign-in and\nsession tokens (JWT)" as clerk
+}
+
+rectangle "Next.js server" {
+  component "proxy.ts\nroute guard\n(convenience, not the boundary)" as proxy
+}
+
+rectangle "Convex (the security boundary)" {
+  component "Public functions\nqueries / mutations\nrequireUser · requireAdmin\n+ ownership check" as fn
+  component "Internal functions\nsetRole · seed · deliver\nrecordReminder · recordError" as internal
+  component "HTTP actions\n/automation/*\nHMAC + timestamp + nonce" as http
+  component "Scheduler and crons\ndelivery retries · stuck-delivery sweeper\nnonce purge" as sched
+  database "Tables\nusers · tools · loans\noutbox · automationEvents\nautomationErrors · nonces" as db
+}
+
+rectangle "n8n (Docker, bound to 127.0.0.1)" {
+  component "Request notification\nwebhook" as wf1
+  component "Overdue reminders\ndaily 09:00 UTC" as wf2
+  component "Error handler" as wf3
+}
+
+visitor --> ui : public page
+member --> ui
+ui --> clerk : sign in
+ui --> proxy : page requests
+ui --> fn : every call carries\nthe Clerk JWT
+fn ..> clerk : verifies JWT\nagainst the issuer
+fn --> db
+fn --> sched : outbox row + delivery\nin the same transaction
+sched --> internal
+internal --> db
+internal --> wf1 : signed webhook\n(WEBHOOK secret)
+wf2 --> http : signed GET / POST\n(AUTOMATION secret)
+wf3 --> http : signed POST\n(ERROR_REPORT secret)
+http --> internal
+wf1 ..> wf3 : on failure
+wf2 ..> wf3 : on failure
+
+note bottom of fn
+  The only place rules are enforced.
+  Identity comes from the JWT,
+  the role from the users table.
+end note
+@enduml

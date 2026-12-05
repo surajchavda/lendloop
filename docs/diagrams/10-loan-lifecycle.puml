@@ -1,0 +1,25 @@
+@startuml 10-loan-lifecycle
+!include _style.iuml
+title Loan lifecycle (one row in the loans table)
+
+[*] --> pending : borrower requests\n(request.created -> lender)
+
+pending --> approved : lender approves\n(request.approved -> borrower)
+pending --> declined : lender declines, or an overlapping\nrequest was approved\n(request.declined -> borrower)
+pending --> cancelled : borrower cancels\n(request.cancelled -> lender)
+pending --> cancelled : listing removed\n(listing.removed -> borrower)
+
+approved --> returned : lender marks returned\n(loan.returned -> borrower)
+approved --> cancelled : listing removed (by its owner before the\nloan starts, or by an admin at any time)\n(listing.removed -> borrower)
+
+state approved {
+  [*] --> on_time
+  on_time --> overdue : end date has passed
+  overdue : daily reminder to the borrower
+  overdue : blocks every later booking
+}
+
+declined --> [*]
+cancelled --> [*]
+returned --> [*]
+@enduml

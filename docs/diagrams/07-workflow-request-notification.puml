@@ -1,0 +1,30 @@
+@startuml 07-workflow-request-notification
+!include _style.iuml
+title n8n workflow: Request notification
+start
+:Loan event webhook
+POST /webhook/lendloop/loan-events
+(raw body kept);
+:Verify signature
+HMAC-SHA256 over timestamp.rawBody
+using LENDLOOP_WEBHOOK_SECRET;
+if (secret configured?) then (no)
+  :throw -> error workflow;
+  stop
+endif
+if (headers present, signature valid,\ntimestamp within 5 minutes?) then (no)
+  :Respond 401;
+  stop
+endif
+if (event id handled in the last 24 hours?) then (yes)
+  :Respond 200 duplicate
+  (no second notification);
+  stop
+endif
+:Send notification (mock)
+message built from first name,
+tool name and dates only;
+:Remember the event id;
+:Respond 200 delivered;
+stop
+@enduml

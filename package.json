@@ -16,7 +16,8 @@
     "n8n:import": "bash scripts/import-workflows.sh",
     "setup:secrets": "bash scripts/setup-secrets.sh",
     "secrets:scan": "bash scripts/secret-scan.sh",
-    "n8n:smoke": "node scripts/smoke-n8n.mjs"
+    "n8n:smoke": "node scripts/smoke-n8n.mjs",
+    "diagrams:viewer": "node scripts/build-diagram-viewer.mjs"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.10.13",

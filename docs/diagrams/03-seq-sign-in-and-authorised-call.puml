@@ -1,0 +1,45 @@
+@startuml 03-seq-sign-in-and-authorised-call
+!include _style.iuml
+title Sign-in and an authorised call (approve a request)
+
+actor "Alice\n(lender)" as user
+participant "Browser\n(Next.js UI)" as ui
+participant "proxy.ts" as proxy
+participant "Clerk" as clerk
+participant "Convex function\nloans.decide" as fn
+database "Convex tables" as db
+
+user -> ui : open /incoming
+ui -> proxy : page request
+alt no Clerk session
+  proxy --> ui : redirect to sign-in
+  user -> clerk : sign in (email code or Google)
+  clerk --> ui : session
+end
+ui -> clerk : get session token (JWT)
+clerk --> ui : JWT
+ui -> fn : users.ensure({ firstName }) + JWT
+fn -> clerk : verify JWT signature and issuer
+fn -> db : create user row as role "user"\n(or refresh the display name)
+note right of fn
+  Role and identity never come
+  from arguments.
+end note
+
+user -> ui : click Approve
+ui -> fn : loans.decide({ loanId, "approved" }) + JWT
+fn -> db : look up caller by token identifier
+alt not signed in
+  fn --> ui : "Please sign in to continue."
+else caller is not the tool's owner
+  fn --> ui : "Only the owner of the tool can respond."
+else request is not pending
+  fn --> ui : "This request has already been handled."
+else tool is overdue or dates are booked
+  fn --> ui : conflict message
+else allowed
+  fn -> db : loan -> approved\noverlapping pending requests -> declined\noutbox rows for each change
+  fn --> ui : ok
+  db --> ui : live query update
+end
+@enduml

@@ -1,0 +1,46 @@
+@startuml 04-seq-request-notification
+!include _style.iuml
+title Request notification: Convex -> n8n
+
+actor "Bob\n(borrower)" as user
+participant "Convex mutation\nloans.request" as mut
+database "outbox" as outbox
+participant "Convex action\nnotifications.deliver" as deliver
+participant "n8n webhook\nVerify signature" as verify
+participant "n8n\nSend notification (mock)" as send
+database "automationEvents" as events
+
+user -> mut : request tool for a date range
+group one transaction
+  mut -> outbox : insert loan (pending)\ninsert outbox row (eventId, recipient)
+  mut -> deliver : schedule delivery
+end
+mut --> user : done (never waits for n8n)
+
+deliver -> outbox : read row, build minimal payload\n(event, tool name, dates, recipient first name)
+deliver -> verify : POST body\nx-lendloop-timestamp\nx-lendloop-signature = HMAC(secret, timestamp.rawBody)
+
+verify -> verify : check signature (constant time)\ncheck timestamp within 5 minutes
+alt bad signature or stale
+  verify --> deliver : 401
+  deliver -> outbox : failed at once (a 4xx is not retried)
+else event id already handled (kept 24 h)
+  verify --> deliver : 200 duplicate
+else new event
+  verify -> send : deliver
+  send -> send : build message, then remember event id
+  send --> deliver : 200
+end
+
+alt 200
+  deliver -> outbox : delivered
+  deliver -> events : "notification sent" for the loan
+else 5xx, timeout or network error
+  deliver -> outbox : attempts + 1, next attempt due
+  note right of deliver
+    Retries after 30 s, 2 min, 10 min, 30 min.
+    After 5 attempts: failed, shown on the
+    Admin page with a Retry button.
+  end note
+end
+@enduml

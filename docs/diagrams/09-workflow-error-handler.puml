@@ -1,0 +1,21 @@
+@startuml 09-workflow-error-handler
+!include _style.iuml
+title n8n workflow: Error handler
+start
+:On workflow error
+(any LendLoop workflow failed);
+:Build the report
+execution id, workflow name,
+last node, error message (max 500 chars);
+:Report failure to Convex (signed)
+POST /automation/errors
+using LENDLOOP_ERROR_REPORT_SECRET;
+if (Convex accepted it?) then (yes)
+  :Recorded once per execution id,
+  shown on the Admin page;
+else (no)
+  :This run fails too. It stays visible
+  in n8n's Executions list;
+endif
+stop
+@enduml

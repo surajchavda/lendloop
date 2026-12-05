@@ -1,0 +1,35 @@
+@startuml 06-seq-failure-handling
+!include _style.iuml
+title Failure handling: nothing fails silently
+
+participant "n8n workflow\n(any LendLoop workflow)" as wf
+participant "n8n\nError handler" as err
+participant "Convex HTTP action\n/automation/errors" as http
+participant "Convex cron\nrequeueStuck (5 min)" as sweep
+database "outbox" as outbox
+database "automationErrors" as errors
+actor "Admin" as admin
+
+== A workflow run fails ==
+wf -> err : execution failed
+err -> http : POST { executionId, workflow, node, message }\nsigned with the ERROR_REPORT secret
+http -> errors : insert once per execution id
+admin -> errors : Admin page: "Failed n8n runs"
+
+== A webhook delivery runs out of retries ==
+outbox -> outbox : 5 attempts used -> failed
+admin -> outbox : Admin page: last error, attempts, Retry button
+
+== A delivery attempt dies without a result ==
+sweep -> outbox : find pending rows more than\n5 minutes past their due time
+alt attempts left
+  sweep -> outbox : attempts + 1, schedule delivery again
+else none left
+  sweep -> outbox : failed, visible to the admin
+end
+
+note over err, http
+  The report carries the error message only,
+  never the data the failed run was handling.
+end note
+@enduml

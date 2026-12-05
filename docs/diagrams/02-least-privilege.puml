@@ -1,0 +1,52 @@
+@startuml 02-least-privilege
+!include _style.iuml
+title LendLoop: least privilege (who holds what, and what it opens)
+left to right direction
+
+rectangle "Browser" as browser {
+  card "Clerk publishable key\nConvex URL\n(public by design)" as b1
+}
+rectangle "Next.js server" as next {
+  card "CLERK_SECRET_KEY" as n1
+}
+rectangle "Convex deployment" as convex {
+  card "CLERK_JWT_ISSUER_DOMAIN" as c0
+  card "N8N_WEBHOOK_SECRET" as c1
+  card "AUTOMATION_SECRET" as c2
+  card "ERROR_REPORT_SECRET" as c3
+}
+rectangle "n8n container" as n8n {
+  card "Request notification\nLENDLOOP_WEBHOOK_SECRET" as w1
+  card "Overdue reminders\nLENDLOOP_AUTOMATION_SECRET" as w2
+  card "Error handler\nLENDLOOP_ERROR_REPORT_SECRET" as w3
+}
+
+rectangle "What each one can reach" as reach {
+  card "19 public Convex functions,\neach checking identity and ownership" as r1
+  card "Verify webhooks from Convex.\nCannot call Convex at all." as r2
+  card "GET /automation/overdue-loans\nPOST /automation/reminders" as r3
+  card "POST /automation/errors\nand nothing else" as r4
+  card "Clerk session handling\nfor page requests" as r5
+}
+
+b1 --> r1
+n1 --> r5
+c1 .. w1 : same value
+c2 .. w2 : same value
+c3 .. w3 : same value
+w1 --> r2
+w2 --> r3
+w3 --> r4
+
+note bottom of n8n
+  Local limit: the three values sit in one
+  container environment, so anyone who can edit
+  workflows there can read all three. In production
+  they become per-workflow n8n credentials.
+end note
+note bottom of convex
+  Roles change only through an internal function,
+  run with deployment credentials. No browser call
+  can change a role.
+end note
+@enduml

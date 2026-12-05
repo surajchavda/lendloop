@@ -1,0 +1,32 @@
+@startuml 08-workflow-overdue-reminders
+!include _style.iuml
+title n8n workflow: Overdue reminders
+start
+split
+  :Every day at 09:00 UTC;
+split again
+  :Run now (manual test);
+end split
+:Fetch overdue loans (signed)
+GET /automation/overdue-loans
+up to 3 attempts, fresh nonce each;
+if (request succeeded?) then (no)
+  :throw -> error workflow;
+  stop
+endif
+if (any loans?) then (no)
+  stop
+endif
+:Send reminder (mock)
+one message per loan;
+:Write reminder status back (signed)
+POST /automation/reminders for every loan
+up to 3 attempts each;
+if (every write-back accepted?) then (yes)
+  stop
+else (no)
+  :throw, naming the loans that failed
+  -> error workflow;
+  stop
+endif
+@enduml

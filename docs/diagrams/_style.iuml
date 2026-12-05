@@ -1,0 +1,26 @@
+' Shared look for every LendLoop diagram.
+skinparam shadowing false
+skinparam defaultFontName Helvetica
+skinparam defaultFontSize 13
+skinparam roundCorner 8
+skinparam ArrowColor #44403c
+skinparam ArrowFontSize 12
+skinparam NoteBackgroundColor #fefce8
+skinparam NoteBorderColor #ca8a04
+skinparam SequenceLifeLineBorderColor #a8a29e
+skinparam SequenceGroupBorderColor #a8a29e
+skinparam ParticipantBackgroundColor #f0fdfa
+skinparam ParticipantBorderColor #0f766e
+skinparam ActorBorderColor #0f766e
+skinparam ComponentBackgroundColor #f0fdfa
+skinparam ComponentBorderColor #0f766e
+skinparam DatabaseBackgroundColor #ffffff
+skinparam DatabaseBorderColor #0f766e
+skinparam ActivityBackgroundColor #f0fdfa
+skinparam ActivityBorderColor #0f766e
+skinparam ActivityDiamondBackgroundColor #ffffff
+skinparam ActivityDiamondBorderColor #0f766e
+skinparam StateBackgroundColor #f0fdfa
+skinparam StateBorderColor #0f766e
+skinparam PackageBorderColor #a8a29e
+skinparam RectangleBorderColor #a8a29e

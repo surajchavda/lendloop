@@ -1,0 +1,42 @@
+@startuml 05-seq-overdue-reminders
+!include _style.iuml
+title Overdue reminders: n8n -> Convex
+
+participant "n8n schedule\n09:00 UTC daily" as cron
+participant "n8n\nFetch overdue loans" as fetch
+participant "n8n\nSend reminder (mock)" as remind
+participant "n8n\nWrite status back" as write
+participant "Convex HTTP action\n/automation/*" as http
+database "Convex tables" as db
+
+cron -> fetch : start
+fetch -> http : GET /automation/overdue-loans\nHMAC(AUTOMATION secret,\n timestamp.nonce.GET.path.body)
+http -> http : signature, 5-minute window
+http -> db : consume nonce (transaction)
+alt any check fails
+  http --> fetch : 401 (no reason given)
+else ok
+  http -> db : approved loans past their end date,\nnot yet reminded today
+  http --> fetch : { asOf, loans[] }, minimal fields
+end
+
+loop each overdue loan
+  fetch -> remind : loan
+  remind -> write : reminder (status sent)
+  write -> http : POST /automation/reminders\n{ loanId, reminderDate, status }, signed, fresh nonce
+  http -> db : check: date is today or yesterday,\nloan is approved and overdue
+  alt first time for (loan, day)
+    http -> db : insert reminder event
+    http --> write : recorded
+  else already recorded
+    http --> write : duplicate (nothing written)
+  else returned in the meantime
+    http --> write : skipped_not_overdue (nothing written)
+  end
+end
+
+note over write, http
+  Each call retries up to 3 times with a fresh timestamp and nonce.
+  If any loan still fails, the run fails and the error handler fires.
+end note
+@enduml
