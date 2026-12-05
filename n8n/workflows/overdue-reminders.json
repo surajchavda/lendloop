@@ -1,0 +1,127 @@
+{
+  "name": "LendLoop: Overdue reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "7a1d2b63-7a1f-4c8f-8b62-2d9a7d2e1a01",
+      "name": "Every day at 09:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "7a1d2b63-7a1f-4c8f-8b62-2d9a7d2e1a05",
+      "name": "Run now (manual test)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Asks Convex which loans are overdue and have not been reminded today.\n// One output item per loan; no items means nothing to do.\n// The reminder workflow's own secret: reads overdue loans, records reminders.\nconst signingSecret = $env.LENDLOOP_AUTOMATION_SECRET;\n// --- signed request to Convex (shared snippet, see n8n/code/_signed-request.js) ---\n// Signs  `${timestamp}.${nonce}.${METHOD}.${path}.${body}`  with HMAC-SHA256,\n// using `signingSecret`, which the node declares just above this snippet. Each\n// workflow has its own secret, and Convex lets that secret reach only the\n// endpoints the workflow needs.\n// Every attempt gets a fresh timestamp and nonce, because Convex rejects a\n// repeated nonce as a replay. That is why retries live here and not in the\n// node's \"Retry On Fail\" setting, which would resend the identical request.\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst convexUrl = String($env.LENDLOOP_CONVEX_SITE_URL || '').replace(/\\/+$/, '');\nif (!convexUrl || !signingSecret) {\n  throw new Error('LENDLOOP_CONVEX_SITE_URL or this workflow\\'s signing secret is not set for n8n');\n}\nconst MAX_ATTEMPTS = 3;\nconst sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\n\nasync function signedRequest(method, path, payload) {\n  const body = payload === undefined ? '' : JSON.stringify(payload);\n  let lastError = 'no attempt made';\n  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {\n    const timestamp = Math.floor(Date.now() / 1000);\n    const nonce = crypto.randomBytes(16).toString('hex');\n    const signature =\n      'sha256=' +\n      crypto\n        .createHmac('sha256', signingSecret)\n        .update([timestamp, nonce, method, path, body].join('.'))\n        .digest('hex');\n    let retryable = true;\n    try {\n      const response = await helpers.httpRequest({\n        method,\n        url: convexUrl + path,\n        headers: {\n          'content-type': 'application/json',\n          'x-lendloop-timestamp': String(timestamp),\n          'x-lendloop-nonce': nonce,\n          'x-lendloop-signature': signature,\n        },\n        body: body || undefined,\n        json: false,\n        returnFullResponse: true,\n        ignoreHttpStatusErrors: true,\n        timeout: 10000,\n      });\n      const status = response.statusCode;\n      if (status >= 200 && status < 300) {\n        return typeof response.body === 'string' ? JSON.parse(response.body) : response.body;\n      }\n      lastError = `Convex responded with HTTP ${status}`;\n      // 4xx will not get better on its own (bad signature, bad input).\n      retryable = status >= 500 || status === 408 || status === 429;\n    } catch (error) {\n      lastError = error.message || 'network error';\n    }\n    if (!retryable) break;\n    if (attempt < MAX_ATTEMPTS) await sleep(1000 * 2 ** attempt);\n  }\n  throw new Error(`${method} ${path} failed: ${lastError}`);\n}\n// --- end signed request ---\n\nconst { asOf, loans } = await signedRequest('GET', '/automation/overdue-loans');\nreturn loans.map((loan) => ({ json: { ...loan, asOf } }));"
+      },
+      "id": "7a1d2b63-7a1f-4c8f-8b62-2d9a7d2e1a02",
+      "name": "Fetch overdue loans (signed)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Mock reminder channel: the message is the node's output, kept in the\n// execution log. Swap for Email/Slack to send for real.\nreturn $input.all().map(({ json: loan }) => {\n  const days = loan.daysOverdue === 1 ? '1 day' : `${loan.daysOverdue} days`;\n  const message = `Hi ${loan.borrower.firstName}, the ${loan.toolName} was due back on ${loan.dueDate} (${days} ago). Please return it to your neighbour.`;\n  console.log(`[LendLoop mock reminder] to=${loan.borrower.id} loan=${loan.loanId}`);\n  return {\n    json: {\n      loanId: loan.loanId,\n      reminderDate: loan.asOf,\n      status: 'sent',\n      channel: 'mock',\n      to: loan.borrower.id,\n      message,\n    },\n  };\n});"
+      },
+      "id": "7a1d2b63-7a1f-4c8f-8b62-2d9a7d2e1a03",
+      "name": "Send reminder (mock)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Records each reminder in Convex. Convex keys the record on (loan, day), so\n// running this twice, or retrying after a lost response, changes nothing.\n// Every loan is attempted; if any write failed the node then throws, which\n// fails the execution and triggers the error workflow.\n// The reminder workflow's own secret: reads overdue loans, records reminders.\nconst signingSecret = $env.LENDLOOP_AUTOMATION_SECRET;\n// --- signed request to Convex (shared snippet, see n8n/code/_signed-request.js) ---\n// Signs  `${timestamp}.${nonce}.${METHOD}.${path}.${body}`  with HMAC-SHA256,\n// using `signingSecret`, which the node declares just above this snippet. Each\n// workflow has its own secret, and Convex lets that secret reach only the\n// endpoints the workflow needs.\n// Every attempt gets a fresh timestamp and nonce, because Convex rejects a\n// repeated nonce as a replay. That is why retries live here and not in the\n// node's \"Retry On Fail\" setting, which would resend the identical request.\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst convexUrl = String($env.LENDLOOP_CONVEX_SITE_URL || '').replace(/\\/+$/, '');\nif (!convexUrl || !signingSecret) {\n  throw new Error('LENDLOOP_CONVEX_SITE_URL or this workflow\\'s signing secret is not set for n8n');\n}\nconst MAX_ATTEMPTS = 3;\nconst sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\n\nasync function signedRequest(method, path, payload) {\n  const body = payload === undefined ? '' : JSON.stringify(payload);\n  let lastError = 'no attempt made';\n  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {\n    const timestamp = Math.floor(Date.now() / 1000);\n    const nonce = crypto.randomBytes(16).toString('hex');\n    const signature =\n      'sha256=' +\n      crypto\n        .createHmac('sha256', signingSecret)\n        .update([timestamp, nonce, method, path, body].join('.'))\n        .digest('hex');\n    let retryable = true;\n    try {\n      const response = await helpers.httpRequest({\n        method,\n        url: convexUrl + path,\n        headers: {\n          'content-type': 'application/json',\n          'x-lendloop-timestamp': String(timestamp),\n          'x-lendloop-nonce': nonce,\n          'x-lendloop-signature': signature,\n        },\n        body: body || undefined,\n        json: false,\n        returnFullResponse: true,\n        ignoreHttpStatusErrors: true,\n        timeout: 10000,\n      });\n      const status = response.statusCode;\n      if (status >= 200 && status < 300) {\n        return typeof response.body === 'string' ? JSON.parse(response.body) : response.body;\n      }\n      lastError = `Convex responded with HTTP ${status}`;\n      // 4xx will not get better on its own (bad signature, bad input).\n      retryable = status >= 500 || status === 408 || status === 429;\n    } catch (error) {\n      lastError = error.message || 'network error';\n    }\n    if (!retryable) break;\n    if (attempt < MAX_ATTEMPTS) await sleep(1000 * 2 ** attempt);\n  }\n  throw new Error(`${method} ${path} failed: ${lastError}`);\n}\n// --- end signed request ---\n\nconst results = [];\nconst failures = [];\nfor (const { json: reminder } of $input.all()) {\n  try {\n    const outcome = await signedRequest('POST', '/automation/reminders', {\n      loanId: reminder.loanId,\n      reminderDate: reminder.reminderDate,\n      status: reminder.status,\n    });\n    results.push({ json: { loanId: reminder.loanId, result: outcome.result } });\n  } catch (error) {\n    failures.push(`${reminder.loanId}: ${error.message}`);\n  }\n}\nif (failures.length > 0) {\n  throw new Error(`Reminder write-back failed for ${failures.length} loan(s): ${failures.join('; ')}`);\n}\nreturn results;"
+      },
+      "id": "7a1d2b63-7a1f-4c8f-8b62-2d9a7d2e1a04",
+      "name": "Write reminder status back (signed)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Every day at 09:00": {
+      "main": [
+        [
+          {
+            "node": "Fetch overdue loans (signed)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch overdue loans (signed)": {
+      "main": [
+        [
+          {
+            "node": "Send reminder (mock)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reminder (mock)": {
+      "main": [
+        [
+          {
+            "node": "Write reminder status back (signed)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run now (manual test)": {
+      "main": [
+        [
+          {
+            "node": "Fetch overdue loans (signed)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "LendLoopErrors0001"
+  },
+  "pinData": {},
+  "active": false,
+  "id": "LendLoopOverdue001"
+}

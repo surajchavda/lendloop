@@ -1,0 +1,48 @@
+{
+  "name": "LendLoop: Error handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "9c3f4d85-9c31-4eaf-ad84-4fbc9f4a3a01",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Runs when any LendLoop workflow fails. Reports the failure to Convex so it\n// shows on the admin page, keyed on the execution id (idempotent).\n// Sends the error message only, never the data the failed run was handling.\n// If this report itself fails, the failed execution is still listed in n8n.\n// The error handler's own secret: it can file an error report and nothing else.\nconst signingSecret = $env.LENDLOOP_ERROR_REPORT_SECRET;\n// --- signed request to Convex (shared snippet, see n8n/code/_signed-request.js) ---\n// Signs  `${timestamp}.${nonce}.${METHOD}.${path}.${body}`  with HMAC-SHA256,\n// using `signingSecret`, which the node declares just above this snippet. Each\n// workflow has its own secret, and Convex lets that secret reach only the\n// endpoints the workflow needs.\n// Every attempt gets a fresh timestamp and nonce, because Convex rejects a\n// repeated nonce as a replay. That is why retries live here and not in the\n// node's \"Retry On Fail\" setting, which would resend the identical request.\nconst crypto = require('crypto');\nconst helpers = this.helpers;\nconst convexUrl = String($env.LENDLOOP_CONVEX_SITE_URL || '').replace(/\\/+$/, '');\nif (!convexUrl || !signingSecret) {\n  throw new Error('LENDLOOP_CONVEX_SITE_URL or this workflow\\'s signing secret is not set for n8n');\n}\nconst MAX_ATTEMPTS = 3;\nconst sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));\n\nasync function signedRequest(method, path, payload) {\n  const body = payload === undefined ? '' : JSON.stringify(payload);\n  let lastError = 'no attempt made';\n  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {\n    const timestamp = Math.floor(Date.now() / 1000);\n    const nonce = crypto.randomBytes(16).toString('hex');\n    const signature =\n      'sha256=' +\n      crypto\n        .createHmac('sha256', signingSecret)\n        .update([timestamp, nonce, method, path, body].join('.'))\n        .digest('hex');\n    let retryable = true;\n    try {\n      const response = await helpers.httpRequest({\n        method,\n        url: convexUrl + path,\n        headers: {\n          'content-type': 'application/json',\n          'x-lendloop-timestamp': String(timestamp),\n          'x-lendloop-nonce': nonce,\n          'x-lendloop-signature': signature,\n        },\n        body: body || undefined,\n        json: false,\n        returnFullResponse: true,\n        ignoreHttpStatusErrors: true,\n        timeout: 10000,\n      });\n      const status = response.statusCode;\n      if (status >= 200 && status < 300) {\n        return typeof response.body === 'string' ? JSON.parse(response.body) : response.body;\n      }\n      lastError = `Convex responded with HTTP ${status}`;\n      // 4xx will not get better on its own (bad signature, bad input).\n      retryable = status >= 500 || status === 408 || status === 429;\n    } catch (error) {\n      lastError = error.message || 'network error';\n    }\n    if (!retryable) break;\n    if (attempt < MAX_ATTEMPTS) await sleep(1000 * 2 ** attempt);\n  }\n  throw new Error(`${method} ${path} failed: ${lastError}`);\n}\n// --- end signed request ---\n\nconst failure = $input.first().json;\nconst report = {\n  executionId: String((failure.execution && failure.execution.id) || `no-execution-${Date.now()}`),\n  workflowName: String((failure.workflow && failure.workflow.name) || 'Unknown workflow'),\n  nodeName: failure.execution && failure.execution.lastNodeExecuted,\n  message: String(\n    (failure.execution && failure.execution.error && failure.execution.error.message) ||\n      (failure.trigger && failure.trigger.error && failure.trigger.error.message) ||\n      'Unknown error',\n  ).slice(0, 500),\n};\nconsole.error(`[LendLoop workflow failure] ${report.workflowName}: ${report.message}`);\n\nconst outcome = await signedRequest('POST', '/automation/errors', report);\nreturn [{ json: { ...report, result: outcome.result } }];"
+      },
+      "id": "9c3f4d85-9c31-4eaf-ad84-4fbc9f4a3a02",
+      "name": "Report failure to Convex (signed)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Report failure to Convex (signed)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "active": false,
+  "id": "LendLoopErrors0001"
+}

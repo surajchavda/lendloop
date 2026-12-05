@@ -1,0 +1,49 @@
+# Self-hosted n8n for LendLoop's automation.
+#
+#   cp n8n/.env.example n8n/.env   # then fill it in (or run: npm run setup:secrets)
+#   docker compose up -d
+#   npm run n8n:import             # loads and activates the three workflows
+#
+# Secrets reach n8n only through n8n/.env (git-ignored). They are never written
+# into workflow JSON: the Code nodes read them from the environment at run time.
+
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:3.4.3
+    restart: unless-stopped
+    ports:
+      # Bound to loopback: the editor and webhooks are not exposed to the network.
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    env_file:
+      - n8n/.env
+    environment:
+      GENERIC_TIMEZONE: UTC
+      TZ: UTC
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      # Let Code nodes read the LENDLOOP_* variables and use Node's crypto for HMAC.
+      # crypto is the only built-in module allowed, and no external modules are.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      # Least privilege: remove the nodes that run commands, open SSH sessions
+      # or touch the container's filesystem. LendLoop uses none of them.
+      NODES_EXCLUDE: '["n8n-nodes-base.executeCommand","n8n-nodes-base.ssh","n8n-nodes-base.readWriteFile","n8n-nodes-base.localFileTrigger"]'
+      # Keep every execution, so the mock notifications double as an audit log.
+      EXECUTIONS_DATA_SAVE_ON_SUCCESS: all
+      EXECUTIONS_DATA_SAVE_ON_ERROR: all
+      EXECUTIONS_DATA_PRUNE: "true"
+      EXECUTIONS_DATA_MAX_AGE: "336"
+    # The container needs no Linux capabilities and must not gain any.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    extra_hosts:
+      # Lets n8n reach a Convex backend running on the host (local development).
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
+
+volumes:
+  n8n_data:

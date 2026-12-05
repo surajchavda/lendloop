@@ -3,24 +3,39 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "up": "node scripts/up.mjs",
+    "down": "docker compose stop",
+    "admin": "node scripts/make-admin.mjs",
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "vitest run",
+    "typecheck": "next typegen && tsc --noEmit && tsc --noEmit -p convex",
+    "n8n:build": "node scripts/build-workflows.mjs",
+    "n8n:import": "bash scripts/import-workflows.sh",
+    "setup:secrets": "bash scripts/setup-secrets.sh",
+    "secrets:scan": "bash scripts/secret-scan.sh",
+    "n8n:smoke": "node scripts/smoke-n8n.mjs"
   },
   "dependencies": {
+    "@clerk/nextjs": "^7.10.13",
+    "convex": "^1.51.1",
     "next": "16.5.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
     "@tailwindcss/turbopack": "4.3.3",
-    "@types/node": "^20",
+    "@types/node": "^24.19.4",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "convex-test": "^0.0.75",
     "eslint": "^10",
     "eslint-config-next": "16.5.0",
     "tailwindcss": "4.3.3",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^5.1.2"
   }
 }

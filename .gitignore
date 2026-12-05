@@ -39,3 +39,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# local Convex backend state
+.convex/
+
+# committed templates
+!.env.example
